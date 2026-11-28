@@ -150,11 +150,13 @@ impl VoiWindow {
     let centers = data_set.get_floats(dictionary::WINDOW_CENTER.tag)?;
     let widths = data_set.get_floats(dictionary::WINDOW_WIDTH.tag)?;
 
+    // Explanations are optional. Any that are missing are treated as blank, and
+    // any extras are ignored.
     let explanations =
       if data_set.has(dictionary::WINDOW_CENTER_WIDTH_EXPLANATION.tag) {
         data_set.get_strings(dictionary::WINDOW_CENTER_WIDTH_EXPLANATION.tag)?
       } else {
-        vec![""; centers.len()]
+        vec![]
       };
 
     // Read VOI LUT Function without regard for the specified VR. This makes it
@@ -176,10 +178,9 @@ impl VoiWindow {
       VoiLutFunction::Linear
     };
 
-    if centers.len() != widths.len() || centers.len() != explanations.len() {
+    if centers.len() != widths.len() {
       return Err(DataError::new_value_invalid(
-        "The number of VOI window widths, centers, and explanations is \
-         inconsistent"
+        "The number of VOI window widths and centers is inconsistent"
           .to_string(),
       ));
     }
@@ -189,7 +190,7 @@ impl VoiWindow {
     for i in 0..centers.len() {
       let center = centers[i] as f32;
       let width = widths[i] as f32;
-      let explanation = explanations[i].to_string();
+      let explanation = explanations.get(i).copied().unwrap_or("").to_string();
 
       windows.push(VoiWindow::new(center, width, explanation, function));
     }
@@ -395,6 +396,44 @@ mod tests {
         .iter()
         .all(|window| window.function == VoiLutFunction::Linear)
     );
+  }
+
+  #[test]
+  fn missing_explanations_are_blank() {
+    let cases: [(&[&str], [&str; 3]); 3] = [
+      (&["BONE"], ["BONE", "", ""]),
+      (&["BONE", "BRAIN"], ["BONE", "BRAIN", ""]),
+      (
+        &["BONE", "BRAIN", "LUNG", "ABDOMEN"],
+        ["BONE", "BRAIN", "LUNG"],
+      ),
+    ];
+
+    for (explanations, expected) in cases {
+      let mut data_set = DataSet::new();
+      data_set
+        .insert_float_value(&dictionary::WINDOW_CENTER, &[40.0, 400.0, 50.0])
+        .unwrap();
+      data_set
+        .insert_float_value(&dictionary::WINDOW_WIDTH, &[80.0, 2000.0, 350.0])
+        .unwrap();
+      data_set
+        .insert_string_value(
+          &dictionary::WINDOW_CENTER_WIDTH_EXPLANATION,
+          explanations,
+        )
+        .unwrap();
+
+      let windows = VoiWindow::from_data_set(&data_set).unwrap();
+
+      assert_eq!(
+        windows
+          .iter()
+          .map(|window| window.explanation.as_str())
+          .collect::<Vec<_>>(),
+        expected
+      );
+    }
   }
 
   #[test]
