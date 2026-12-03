@@ -312,21 +312,15 @@ impl P10WaveformChunkWriter {
       samples.len() * sample_interpretation.bytes_per_sample() + 1,
     );
 
-    for (index, value) in samples.iter().enumerate() {
-      let raw_value =
-        encode::validate_raw_sample(*value, sample_interpretation).map_err(
-          |_| {
-            P10WaveformChunkWriterError::WaveformEncodeError(
-              WaveformEncodeError::SampleValueOutOfRange {
-                channel_index: index % number_of_channels,
-                sample_index: index / number_of_channels,
-              },
-            )
+    encode::encode_raw_samples(samples, sample_interpretation, &mut bytes)
+      .map_err(|index| {
+        P10WaveformChunkWriterError::WaveformEncodeError(
+          WaveformEncodeError::SampleValueOutOfRange {
+            channel_index: index % number_of_channels,
+            sample_index: index / number_of_channels,
           },
-        )?;
-
-      encode::encode_raw_sample(raw_value, sample_interpretation, &mut bytes);
-    }
+        )
+      })?;
 
     current_group.samples_written = samples_written;
 
