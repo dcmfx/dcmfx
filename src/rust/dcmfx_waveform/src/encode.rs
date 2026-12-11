@@ -100,6 +100,56 @@ pub(crate) fn encode_raw_sample(
   bytes.extend_from_slice(&raw_value.to_le_bytes()[0..bytes_per_sample]);
 }
 
+/// Appends the little-endian bytes for a slice of raw stored values to a byte
+/// vector, validating that every value is in range for the sample
+/// interpretation. On failure, returns the index of the first value that is
+/// out of range and leaves the byte vector unchanged.
+///
+pub(crate) fn encode_raw_samples(
+  raw_values: &[i64],
+  sample_interpretation: WaveformSampleInterpretation,
+  bytes: &mut Vec<u8>,
+) -> Result<(), usize> {
+  let (min, max) = raw_sample_range(sample_interpretation);
+
+  let lowest = raw_values.iter().copied().min().unwrap_or(min);
+  let highest = raw_values.iter().copied().max().unwrap_or(max);
+
+  if (lowest < min || highest > max)
+    && let Some(index) = raw_values.iter().position(|v| *v < min || *v > max)
+  {
+    return Err(index);
+  }
+
+  match sample_interpretation.bytes_per_sample() {
+    1 => {
+      for raw_value in raw_values {
+        bytes.push(*raw_value as u8);
+      }
+    }
+
+    2 => {
+      for raw_value in raw_values {
+        bytes.extend_from_slice(&(*raw_value as u16).to_le_bytes());
+      }
+    }
+
+    4 => {
+      for raw_value in raw_values {
+        bytes.extend_from_slice(&(*raw_value as u32).to_le_bytes());
+      }
+    }
+
+    _ => {
+      for raw_value in raw_values {
+        bytes.extend_from_slice(&raw_value.to_le_bytes());
+      }
+    }
+  }
+
+  Ok(())
+}
+
 /// Encodes a raw stored value to the little-endian bytes for an OB/OW data
 /// element that stores a single value in a multiplex group's sample encoding,
 /// i.e. the waveform padding value and the channel minimum and maximum
@@ -129,42 +179,96 @@ pub(crate) fn validate_raw_sample(
   raw_value: i64,
   sample_interpretation: WaveformSampleInterpretation,
 ) -> Result<i64, ()> {
-  use WaveformSampleInterpretation as SI;
+  let (min, max) = raw_sample_range(sample_interpretation);
 
-  match sample_interpretation {
-    SI::SignedByte => {
-      in_range(raw_value, i64::from(i8::MIN), i64::from(i8::MAX))
-    }
-    SI::UnsignedByte | SI::MuLawByte | SI::ALawByte => {
-      in_range(raw_value, 0, i64::from(u8::MAX))
-    }
-
-    SI::SignedShort => {
-      in_range(raw_value, i64::from(i16::MIN), i64::from(i16::MAX))
-    }
-    SI::UnsignedShort => in_range(raw_value, 0, i64::from(u16::MAX)),
-
-    SI::SignedLong => {
-      in_range(raw_value, i64::from(i32::MIN), i64::from(i32::MAX))
-    }
-    SI::UnsignedLong => in_range(raw_value, 0, i64::from(u32::MAX)),
-
-    SI::SignedVeryLong => Ok(raw_value),
-    SI::UnsignedVeryLong => in_range(raw_value, 0, i64::MAX),
+  if raw_value >= min && raw_value <= max {
+    Ok(raw_value)
+  } else {
+    Err(())
   }
 }
 
-fn in_range(value: i64, min: i64, max: i64) -> Result<i64, ()> {
-  if value >= min && value <= max {
-    Ok(value)
-  } else {
-    Err(())
+/// Returns the inclusive range of raw stored values for a sample
+/// interpretation. For the companded sample interpretations values are raw
+/// G.711 bytes.
+///
+fn raw_sample_range(
+  sample_interpretation: WaveformSampleInterpretation,
+) -> (i64, i64) {
+  use WaveformSampleInterpretation as SI;
+
+  match sample_interpretation {
+    SI::SignedByte => (i64::from(i8::MIN), i64::from(i8::MAX)),
+    SI::UnsignedByte | SI::MuLawByte | SI::ALawByte => (0, i64::from(u8::MAX)),
+
+    SI::SignedShort => (i64::from(i16::MIN), i64::from(i16::MAX)),
+    SI::UnsignedShort => (0, i64::from(u16::MAX)),
+
+    SI::SignedLong => (i64::from(i32::MIN), i64::from(i32::MAX)),
+    SI::UnsignedLong => (0, i64::from(u32::MAX)),
+
+    SI::SignedVeryLong => (i64::MIN, i64::MAX),
+    SI::UnsignedVeryLong => (0, i64::MAX),
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn encodes_raw_samples_like_individual_samples() {
+    use WaveformSampleInterpretation as SI;
+
+    for sample_interpretation in [
+      SI::SignedByte,
+      SI::UnsignedByte,
+      SI::MuLawByte,
+      SI::ALawByte,
+      SI::SignedShort,
+      SI::UnsignedShort,
+      SI::SignedLong,
+      SI::UnsignedLong,
+      SI::SignedVeryLong,
+      SI::UnsignedVeryLong,
+    ] {
+      let (min, max) = raw_sample_range(sample_interpretation);
+      let raw_values = [min, max, min / 2 + max / 2, 0.clamp(min, max)];
+
+      let mut expected = vec![];
+      for raw_value in raw_values {
+        encode_raw_sample(raw_value, sample_interpretation, &mut expected);
+      }
+
+      let mut bytes = vec![0xAA];
+      encode_raw_samples(&raw_values, sample_interpretation, &mut bytes)
+        .unwrap();
+
+      assert_eq!(bytes[0], 0xAA);
+      assert_eq!(bytes[1..], expected, "{sample_interpretation:?}");
+    }
+  }
+
+  #[test]
+  fn reports_the_first_raw_sample_out_of_range() {
+    use WaveformSampleInterpretation as SI;
+
+    let mut bytes = vec![];
+    assert_eq!(
+      encode_raw_samples(&[0, 1, 40000, -40000], SI::SignedShort, &mut bytes),
+      Err(2)
+    );
+    assert!(bytes.is_empty());
+
+    assert_eq!(
+      encode_raw_samples(&[255, 256], SI::UnsignedByte, &mut bytes),
+      Err(1)
+    );
+    assert_eq!(
+      encode_raw_samples(&[-1], SI::UnsignedVeryLong, &mut bytes),
+      Err(0)
+    );
+  }
 
   #[test]
   fn rejects_negative_unsigned_very_long_values() {
