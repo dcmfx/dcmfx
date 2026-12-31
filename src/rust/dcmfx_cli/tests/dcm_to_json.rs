@@ -354,6 +354,36 @@ fn with_ignore_invalid_vr_and_private() {
   );
 }
 
+#[test]
+fn with_infinite_decimal_strings() {
+  let data_set: DataSet = [(
+    dictionary::NUMERIC_VALUE.tag,
+    DataElementValue::new_binary_unchecked(
+      ValueRepresentation::DecimalString,
+      Bytes::from_static(b"1.#INF\\-1.#INF "),
+    ),
+  )]
+  .into_iter()
+  .collect();
+
+  let temp_dir = create_temp_dir();
+  let input_path = temp_dir.path().join("input.dcm");
+  data_set.write_p10_file(&input_path, None).unwrap();
+
+  let assert = dcmfx_cli()
+    .arg("dcm-to-json")
+    .arg(&input_path)
+    .arg("--output-filename")
+    .arg("-")
+    .assert()
+    .success();
+
+  assert_eq!(
+    get_stdout(assert).trim_end(),
+    r#"{"0040A30A":{"vr":"DS","Value":["Infinity","-Infinity"]}}"#
+  );
+}
+
 fn prepare_temp_files(
   input_file: &str,
 ) -> (std::path::PathBuf, std::path::PathBuf, tempfile::TempDir) {

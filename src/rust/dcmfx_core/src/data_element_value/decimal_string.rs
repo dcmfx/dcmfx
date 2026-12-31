@@ -11,6 +11,12 @@ use crate::DataError;
 
 /// Converts a `DecimalString` value to a list of floats.
 ///
+/// Infinity isn't valid in a `DecimalString`, however some software writes it
+/// anyway, so for compatibility the following are accepted, case-insensitively
+/// and with an optional leading sign: `inf`, `infinity`, and `1.#INF`. The
+/// latter is how older Microsoft C runtimes print infinity, and it may have
+/// trailing zeros, e.g. `1.#INF00`.
+///
 pub fn from_bytes(bytes: &[u8]) -> Result<Vec<f64>, DataError> {
   let decimal_string = core::str::from_utf8(bytes).map_err(|_| {
     DataError::new_value_invalid("DecimalString is invalid UTF-8".to_string())
@@ -22,13 +28,31 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Vec<f64>, DataError> {
     .split('\\')
     .map(|s| s.trim())
     .filter(|s| !s.is_empty())
-    .map(|s| s.parse::<f64>())
+    .map(|s| match parse_msvc_infinity(s) {
+      Some(f) => Ok(f),
+      None => s.parse::<f64>(),
+    })
     .collect::<Result<Vec<f64>, _>>()
     .map_err(|_| {
       DataError::new_value_invalid(format!(
         "DecimalString is invalid: '{decimal_string}'"
       ))
     })
+}
+
+/// Parses the representation of infinity used by older Microsoft C runtimes,
+/// e.g. `1.#INF`, `-1.#INF`, `1.#INF00`.
+///
+fn parse_msvc_infinity(s: &str) -> Option<f64> {
+  let (value, s) = match s.strip_prefix('-') {
+    Some(s) => (f64::NEG_INFINITY, s),
+    None => (f64::INFINITY, s.strip_prefix('+').unwrap_or(s)),
+  };
+
+  let (prefix, padding) = s.split_at_checked(6)?;
+
+  (prefix.eq_ignore_ascii_case("1.#INF") && padding.bytes().all(|b| b == b'0'))
+    .then_some(value)
 }
 
 /// Converts a list of floats to a `DecimalString` value.
@@ -89,6 +113,30 @@ mod tests {
     assert_eq!(from_bytes(b"5e-2"), Ok(vec![0.05]));
 
     assert_eq!(from_bytes(b"-0"), Ok(vec![-0.0]));
+
+    for s in [
+      "1.#INF",
+      "+1.#INF",
+      "1.#inf",
+      "1.#INF00",
+      "inf",
+      "+Infinity",
+    ] {
+      assert_eq!(from_bytes(s.as_bytes()), Ok(vec![f64::INFINITY]), "{s}");
+    }
+
+    for s in ["-1.#INF", "-1.#INF000", "-inf", "-INFINITY"] {
+      assert_eq!(from_bytes(s.as_bytes()), Ok(vec![f64::NEG_INFINITY]), "{s}");
+    }
+
+    assert_eq!(
+      from_bytes(b"1.5\\1.#INF \\-1.#INF"),
+      Ok(vec![1.5, f64::INFINITY, f64::NEG_INFINITY])
+    );
+
+    for s in ["1.#INF1", "2.#INF", "--1.#INF", "1.#IN", "1.#IN\u{e9}"] {
+      assert!(from_bytes(s.as_bytes()).is_err(), "{s}");
+    }
 
     assert_eq!(
       from_bytes(&[0xD0]),

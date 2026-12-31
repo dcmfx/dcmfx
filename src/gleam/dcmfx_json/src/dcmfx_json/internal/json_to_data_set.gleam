@@ -212,20 +212,7 @@ fn read_dicom_json_primitive_value(
 
     value_representation.DecimalString ->
       value
-      |> decode.run(decode.list(decode.dynamic))
-      |> result.try(fn(lst) {
-        list.map(lst, fn(i) {
-          case decode.run(i, decode.float) {
-            Ok(i) -> Ok(i)
-            Error(_) ->
-              case decode.run(i, decode.int) {
-                Ok(i) -> Ok(int.to_float(i))
-                Error(e) -> Error(e)
-              }
-          }
-        })
-        |> result.all
-      })
+      |> decode.run(decode.list(decode_ieee_float()))
       |> result.replace_error(json_error.JsonInvalid(
         "DecimalString value is invalid",
         path,

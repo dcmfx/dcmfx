@@ -45,7 +45,10 @@ DCMfx supports conversion to and from the DICOM JSON Model.
 
 3. Because floating point `Infinity`, `-Infinity`, and `NaN` are not supported
    by JSON's `number` type, DCMfx stores them as quoted strings: `"Infinity"`,
-   `"-Infinity"`, and `"NaN"`.
+   `"-Infinity"`, and `"NaN"`. This is also done for `DecimalString` values,
+   even though the DICOM standard doesn't permit non-finite values in them. The
+   values `inf`, `infinity`, and `1.#INF` are accepted as infinite
+   `DecimalString` values.
 
 4. 64-bit integer values outside the range representable accurately by
    JavaScript's `number` type are stored as quoted strings to avoid any loss of

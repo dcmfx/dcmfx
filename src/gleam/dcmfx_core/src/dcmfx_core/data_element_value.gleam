@@ -560,6 +560,7 @@ pub fn new_decimal_string(
   value: List(Float),
 ) -> Result(DataElementValue, DataError) {
   value
+  |> list.map(ieee_float.finite)
   |> decimal_string.to_bytes
   |> new_binary(value_representation.DecimalString, _)
 }
@@ -1202,7 +1203,6 @@ pub fn get_floats(
     BinaryValue(value_representation.DecimalString, bytes) ->
       bytes
       |> decimal_string.from_bytes
-      |> result.map(list.map(_, ieee_float.finite))
 
     BinaryValue(value_representation.FloatingPointDouble, bytes)
     | BinaryValue(value_representation.OtherDoubleString, bytes) ->

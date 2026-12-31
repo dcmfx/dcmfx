@@ -179,3 +179,31 @@ pub fn json_to_data_set_test() {
     assert dcmfx_json.json_to_data_set(expected_json) == Ok(ds)
   })
 }
+
+pub fn infinite_decimal_string_test() {
+  let tag = dictionary.numeric_value.tag
+  let to_data_set = fn(bytes) {
+    data_set.from_list([
+      #(
+        tag,
+        data_element_value.new_binary_unchecked(
+          value_representation.DecimalString,
+          bytes,
+        ),
+      ),
+    ])
+  }
+
+  let config =
+    DicomJsonConfig(store_encapsulated_pixel_data: False, pretty_print: False)
+  let json =
+    "{\"0040A30A\":{\"vr\":\"DS\",\"Value\":[\"Infinity\",\"-Infinity\"]}}"
+
+  assert dcmfx_json.data_set_to_json(
+      to_data_set(<<"1.#INF\\-1.#INF ">>),
+      config,
+    )
+    == Ok(json)
+
+  assert dcmfx_json.json_to_data_set(json) == Ok(to_data_set(<<"inf\\-inf">>))
+}
